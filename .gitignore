@@ -1,0 +1,7 @@
+hosts.conf
+.env
+*.o
+homelab-dashboard
+tests/test_main
+.venv/
+__pycache__/
