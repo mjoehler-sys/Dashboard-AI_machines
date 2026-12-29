@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Homelab Dashboard</title>
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Homelab Dashboard</h1>
+    <nav id="main-nav" hidden>
+      <button id="nav-overview" class="link-button">Übersicht</button>
+      <button id="logout-button" class="link-button">Abmelden</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="login-view" class="panel narrow">
+      <h2>Anmelden</h2>
+      <p>Gib das Dashboard-Token ein (Umgebungsvariable <code>DASHBOARD_TOKEN</code> oder Ausgabe beim Start).</p>
+      <form id="login-form">
+        <input type="password" id="token-input" placeholder="Token" autocomplete="current-password" required>
+        <button type="submit">Anmelden</button>
+      </form>
+      <p id="login-error" class="error" hidden>Anmeldung fehlgeschlagen.</p>
+    </section>
+
+    <section id="overview-view" hidden>
+      <div id="hosts-grid"></div>
+      <p id="no-hosts" class="panel" hidden>
+        Keine Rechner konfiguriert. Lege eine <code>hosts.yaml</code> nach dem Vorbild von
+        <code>hosts.example.yaml</code> an und starte das Dashboard neu.
+      </p>
+    </section>
+
+    <section id="detail-view" hidden>
+      <button id="detail-back" class="link-button">&larr; Zurück zur Übersicht</button>
+      <div class="panel">
+        <h2 id="detail-name"></h2>
+        <p id="detail-subtitle" class="muted"></p>
+        <div id="detail-body"></div>
+        <button id="open-terminal" class="primary">Terminal öffnen</button>
+      </div>
+    </section>
+
+    <section id="terminal-view" hidden>
+      <div class="terminal-toolbar">
+        <button id="terminal-back" class="link-button">&larr; Zurück</button>
+        <span id="terminal-title"></span>
+        <span id="terminal-status" class="muted"></span>
+      </div>
+      <div id="terminal"></div>
+    </section>
+  </main>
+
+  <script src="/static/vendor/xterm/xterm.js"></script>
+  <script src="/static/vendor/xterm/xterm-addon-fit.js"></script>
+  <script src="/static/terminal.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
