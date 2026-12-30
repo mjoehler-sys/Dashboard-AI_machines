@@ -6,7 +6,8 @@ abgefragt über **SSH** – plus ein **Web-Terminal** pro Rechner direkt im Brow
 
 ## Funktionen
 
-- Übersichtskarten für alle konfigurierten Rechner mit Status-Ampel und Verlaufskurve
+- Übersichtskarten für alle konfigurierten Rechner mit Status-Ampel, Ping-Latenz und Verlaufskurve
+- Rechner direkt im Web-Interface hinzufügen und entfernen – sofort aktiv und in `hosts.conf` gespeichert
 - Detailansicht pro Rechner: CPU, RAM, Festplatte, Load, Laufzeit, Netzwerk-Raten
 - Web-Terminal (SSH-Shell im Browser, inkl. Fenstergrößen-Anpassung)
 - Anmeldung über ein Token, Host-Schlüssel-Prüfung über `known_hosts`
@@ -81,6 +82,22 @@ verwendet werden (nicht empfohlen) – ohne beides wird der SSH-Agent versucht.
 **Wichtig:** `hosts.conf` enthält deine Zugangsdaten und ist über `.gitignore`
 vom Versionskontroll-System ausgeschlossen. Nicht hochladen oder teilen.
 
+## Ping und Rechner-Verwaltung im Web-Interface
+
+- **Ping:** Die angezeigte Latenz in Millisekunden misst den TCP-Verbindungsaufbau
+  zum SSH-Port des Rechners. Das funktioniert ohne Administrator-Rechte (kein ICMP
+  nötig) und liefert auch dann einen Wert, wenn der SSH-Login selbst fehlschlägt.
+- **Hinzufügen:** In der Übersicht auf „＋ Rechner hinzufügen“ klicken und die
+  Zugangsdaten eintragen. Der Rechner wird sofort ohne Neustart überwacht.
+- **Entfernen:** In der Detailansicht des Rechners auf „Rechner entfernen“ klicken.
+- Beide Änderungen werden sofort in `hosts.conf` geschrieben und bleiben nach einem
+  Neustart erhalten. Die Datei wird dabei neu erzeugt: Eigene Kommentare gehen
+  verloren, die Einstellungen selbst bleiben erhalten.
+
+Zugehörige API-Endpunkte (jeweils mit Bearer-Token):
+`POST /api/hosts` mit JSON (`id`, `address`, `user` sind Pflicht, optional `name`,
+`port`, `key_file`, `password`) und `DELETE /api/hosts/<id>`.
+
 ## Starten
 
 ```bash
@@ -128,8 +145,9 @@ Pfade (`static`, `scripts`) gefunden werden.
 - Die Host-Schlüssel-Prüfung ist bewusst Pflicht: Wenn ein Rechner meldet
   „Host-Schlüssel unbekannt" oder „stimmt nicht überein", zuerst per `ssh`
   verbinden und den Schlüssel prüfen, statt die Prüfung zu umgehen.
-- Das Web-Terminal gibt jeder Person mit Token eine Shell auf dem Rechner mit
-  den Rechten des konfigurierten SSH-Benutzers. Token daher wie ein Passwort behandeln.
+- Wer das Token besitzt, kann Rechner hinzufügen und entfernen sowie über das
+  Web-Terminal eine Shell mit den Rechten des konfigurierten SSH-Benutzers öffnen.
+  Token daher wie ein Passwort behandeln.
 
 ## Integrationstest (optional)
 
