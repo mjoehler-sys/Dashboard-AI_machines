@@ -121,6 +121,8 @@ def handle_client(client, host_key):
         while transport.is_active():
             time.sleep(0.2)
         transport.close()
+    except paramiko.SSHException:
+        pass
     except Exception as error:
         print(f"ssh client error: {error}")
 
@@ -143,15 +145,24 @@ def start_ssh_server(host_key):
     return listener
 
 
-def http_get(path, token=None):
-    request = urllib.request.Request(f"http://127.0.0.1:{HTTP_PORT}{path}")
+def http_request(path, token=None, method="GET", payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{HTTP_PORT}{path}", data=data, method=method
+    )
     if token:
         request.add_header("Authorization", f"Bearer {token}")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
+
+
+def http_get(path, token=None):
+    return http_request(path, token=token)
 
 
 async def terminal_test():
@@ -285,12 +296,68 @@ def main():
         check(metrics.get("cpu_percent") is not None, "CPU-Auslastung berechnet")
         check(len(metrics.get("net", [])) > 0, "Netzwerk-Schnittstellen erkannt")
         check(len(host["history"]["cpu"]) > 0, "Verlauf wird gespeichert")
+        check(host.get("ping_ms") is not None and host["ping_ms"] >= 0,
+              "Ping-Latenz wird gemessen")
 
         status, body = http_get("/api/hosts/testbox", token=TOKEN)
         check(status == 200 and json.loads(body)["id"] == "testbox",
               "Einzelne Host-Abfrage funktioniert")
         status, _ = http_get("/api/hosts/gibt-es-nicht", token=TOKEN)
         check(status == 404, "Unbekannter Host liefert 404")
+
+        new_host = {
+            "id": "testbox2",
+            "name": "Zweiter Testrechner",
+            "address": "127.0.0.1",
+            "port": SSH_PORT,
+            "user": "test",
+            "key_file": key_path,
+        }
+        status, _ = http_request("/api/hosts", method="POST", payload=new_host)
+        check(status == 401, "Hinzufuegen ohne Token wird abgelehnt")
+        status, _ = http_request("/api/hosts/testbox", method="DELETE")
+        check(status == 401, "Loeschen ohne Token wird abgelehnt")
+        status, body = http_request("/api/hosts", token=TOKEN, method="POST",
+                                    payload=new_host)
+        check(status == 201, "Rechner ueber die API hinzufuegen")
+        status, _ = http_request("/api/hosts", token=TOKEN, method="POST",
+                                 payload=new_host)
+        check(status == 409, "Doppelte ID wird abgelehnt")
+        invalid_host = {"id": "kaputt", "user": "test"}
+        status, _ = http_request("/api/hosts", token=TOKEN, method="POST",
+                                 payload=invalid_host)
+        check(status == 400, "Pflichtfelder werden geprueft")
+        invalid_id = dict(new_host, id="ungueltig/../id")
+        status, _ = http_request("/api/hosts", token=TOKEN, method="POST",
+                                 payload=invalid_id)
+        check(status == 400, "Ungueltige ID wird abgelehnt")
+
+        second_online = False
+        for _ in range(40):
+            status, body = http_request("/api/hosts", token=TOKEN)
+            hosts = json.loads(body)["hosts"]
+            second = next((h for h in hosts if h["id"] == "testbox2"), None)
+            if (second and second["status"] == "online"
+                    and second["metrics"].get("cpu_percent") is not None
+                    and second.get("ping_ms") is not None):
+                second_online = True
+                break
+            time.sleep(0.5)
+        check(second_online, "Neuer Rechner wird ohne Neustart ueberwacht (inkl. Ping)")
+        with open(config_path) as file:
+            check("[host testbox2]" in file.read(),
+                  "Hinzufuegen wird in hosts.conf gespeichert")
+
+        status, _ = http_request("/api/hosts/testbox2", token=TOKEN, method="DELETE")
+        check(status == 200, "Rechner ueber die API loeschen")
+        status, body = http_request("/api/hosts", token=TOKEN)
+        check(all(h["id"] != "testbox2" for h in json.loads(body)["hosts"]),
+              "Geloeschter Rechner verschwindet aus der Liste")
+        with open(config_path) as file:
+            check("[host testbox2]" not in file.read(),
+                  "Loeschen wird in hosts.conf gespeichert")
+        status, _ = http_request("/api/hosts/testbox2", token=TOKEN, method="DELETE")
+        check(status == 404, "Loeschen eines unbekannten Rechners liefert 404")
 
         import asyncio
         asyncio.run(terminal_test())

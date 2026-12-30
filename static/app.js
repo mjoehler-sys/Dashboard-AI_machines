@@ -3,7 +3,7 @@ let hostsCache = [];
 let currentHostId = null;
 let refreshTimer = null;
 
-const viewIds = ["login-view", "overview-view", "detail-view", "terminal-view"];
+const viewIds = ["login-view", "overview-view", "add-host-view", "detail-view", "terminal-view"];
 
 function showView(name) {
   for (const id of viewIds) {
@@ -12,22 +12,32 @@ function showView(name) {
   document.getElementById("main-nav").hidden = name === "login";
 }
 
-async function api(path) {
+async function api(path, options = {}) {
   const response = await fetch(path, {
-    headers: { Authorization: "Bearer " + token },
+    method: options.method || "GET",
+    headers: {
+      Authorization: "Bearer " + token,
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
   });
   if (response.status === 401) {
     logout();
     throw new Error("unauthorized");
   }
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error("HTTP " + response.status);
+    throw new Error(data.detail || ("HTTP " + response.status));
   }
-  return response.json();
+  return data;
 }
 
 function formatPercent(value) {
   return value === null || value === undefined ? "–" : value.toFixed(1) + " %";
+}
+
+function formatPing(value) {
+  return value === null || value === undefined ? "–" : Math.round(value) + " ms";
 }
 
 function formatBytes(value) {
@@ -108,7 +118,8 @@ function renderOverview() {
     const m = host.metrics || {};
     card.innerHTML =
       "<h3>" + statusDot(host.status) + escapeHtml(host.name) + "</h3>" +
-      '<p class="muted">' + escapeHtml(host.host) + ":" + host.port + "</p>" +
+      '<p class="muted">' + escapeHtml(host.host) + ":" + host.port +
+      " · Ping: " + formatPing(host.ping_ms) + "</p>" +
       (host.error ? '<p class="error">' + escapeHtml(host.error) + "</p>" : "") +
       meterHtml("CPU", m.cpu_percent) +
       meterHtml("Arbeitsspeicher", m.mem_percent) +
@@ -155,6 +166,7 @@ function renderDetail() {
   }
   html += '<div class="detail-grid">' +
     detailItem("Status", host.status) +
+    detailItem("Ping", formatPing(host.ping_ms)) +
     detailItem("CPU", formatPercent(m.cpu_percent)) +
     detailItem("Arbeitsspeicher", formatPercent(m.mem_percent) +
       (m.mem_total_kb != null ? " von " + formatKilobytes(m.mem_total_kb) : "")) +
@@ -214,8 +226,55 @@ document.getElementById("login-form").addEventListener("submit", async (event) =
   }
 });
 
+document.getElementById("add-host-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const errorBox = document.getElementById("add-host-error");
+  errorBox.hidden = true;
+  const payload = {
+    id: document.getElementById("host-id").value.trim(),
+    name: document.getElementById("host-name").value.trim(),
+    address: document.getElementById("host-address").value.trim(),
+    port: parseInt(document.getElementById("host-port").value, 10) || 22,
+    user: document.getElementById("host-user").value.trim(),
+    key_file: document.getElementById("host-key-file").value.trim(),
+    password: document.getElementById("host-password").value,
+  };
+  if (!payload.name) delete payload.name;
+  if (!payload.key_file) delete payload.key_file;
+  if (!payload.password) delete payload.password;
+  try {
+    await api("/api/hosts", { method: "POST", body: payload });
+    event.target.reset();
+    document.getElementById("host-port").value = 22;
+    document.getElementById("host-key-file").value = "~/.ssh/id_ed25519";
+    showView("overview");
+    await refreshHosts();
+  } catch (error) {
+    if (error.message !== "unauthorized") {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+    }
+  }
+});
+
+document.getElementById("delete-host").addEventListener("click", async () => {
+  const host = hostsCache.find((h) => h.id === currentHostId);
+  if (!host) return;
+  if (!confirm('Rechner "' + host.name + '" wirklich entfernen?')) return;
+  try {
+    await api("/api/hosts/" + encodeURIComponent(host.id), { method: "DELETE" });
+    currentHostId = null;
+    showView("overview");
+    await refreshHosts();
+  } catch (error) {
+    if (error.message !== "unauthorized") alert(error.message);
+  }
+});
+
 document.getElementById("logout-button").addEventListener("click", logout);
 document.getElementById("nav-overview").addEventListener("click", () => showView("overview"));
+document.getElementById("add-host-button").addEventListener("click", () => showView("add-host"));
+document.getElementById("add-host-back").addEventListener("click", () => showView("overview"));
 document.getElementById("detail-back").addEventListener("click", () => showView("overview"));
 document.getElementById("terminal-back").addEventListener("click", () => {
   closeTerminal();

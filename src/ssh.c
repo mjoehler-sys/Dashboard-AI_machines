@@ -80,6 +80,19 @@ static int tcp_connect(const char *host, int port, int timeout_seconds,
     return fd;
 }
 
+int ssh_ping(const HostConfig *config, const Settings *settings,
+             double *ping_ms, char *error, size_t error_size) {
+    double start = monotonic_seconds();
+    int fd = tcp_connect(config->address, config->port, settings->ssh_timeout,
+                         error, error_size);
+    if (fd < 0) {
+        return -1;
+    }
+    *ping_ms = (monotonic_seconds() - start) * 1000.0;
+    close(fd);
+    return 0;
+}
+
 static int verify_host_key(LIBSSH2_SESSION *session, const HostConfig *config,
                            const Settings *settings, char *error, size_t error_size) {
     char path[512];

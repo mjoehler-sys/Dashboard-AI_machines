@@ -28,11 +28,51 @@
     </section>
 
     <section id="overview-view" hidden>
+      <div class="overview-toolbar">
+        <button id="add-host-button">＋ Rechner hinzufügen</button>
+      </div>
       <div id="hosts-grid"></div>
       <p id="no-hosts" class="panel" hidden>
-        Keine Rechner konfiguriert. Lege eine <code>hosts.yaml</code> nach dem Vorbild von
-        <code>hosts.example.yaml</code> an und starte das Dashboard neu.
+        Noch keine Rechner konfiguriert. Klicke auf „＋ Rechner hinzufügen“ oder lege eine
+        <code>hosts.conf</code> nach dem Vorbild von <code>hosts.example.conf</code> an.
       </p>
+    </section>
+
+    <section id="add-host-view" hidden>
+      <button id="add-host-back" class="link-button">&larr; Zurück zur Übersicht</button>
+      <div class="panel narrow">
+        <h2>Rechner hinzufügen</h2>
+        <p class="muted">
+          Der Rechner muss per SSH erreichbar sein. Bestätige den Host-Schlüssel vorher einmalig
+          mit <code>ssh benutzer@adresse</code>, damit er in <code>known_hosts</code> steht.
+          Nach dem Hinzufügen dauert es ein paar Sekunden, bis die ersten Werte erscheinen.
+        </p>
+        <form id="add-host-form">
+          <label>ID (eindeutig, z. B. wohnzimmer-pc)
+            <input id="host-id" required pattern="[A-Za-z0-9._-]+" maxlength="63">
+          </label>
+          <label>Anzeigename (optional)
+            <input id="host-name" maxlength="63">
+          </label>
+          <label>Adresse (IP oder Hostname)
+            <input id="host-address" required maxlength="255">
+          </label>
+          <label>Port
+            <input id="host-port" type="number" value="22" min="1" max="65535" required>
+          </label>
+          <label>SSH-Benutzer
+            <input id="host-user" required maxlength="63">
+          </label>
+          <label>Schlüsseldatei
+            <input id="host-key-file" value="~/.ssh/id_ed25519" maxlength="511">
+          </label>
+          <label>Passwort (optional, statt Schlüsseldatei)
+            <input id="host-password" type="password" maxlength="255" autocomplete="new-password">
+          </label>
+          <button type="submit">Hinzufügen</button>
+        </form>
+        <p id="add-host-error" class="error" hidden></p>
+      </div>
     </section>
 
     <section id="detail-view" hidden>
@@ -42,6 +82,7 @@
         <p id="detail-subtitle" class="muted"></p>
         <div id="detail-body"></div>
         <button id="open-terminal" class="primary">Terminal öffnen</button>
+        <button id="delete-host" class="danger">Rechner entfernen</button>
       </div>
     </section>
 

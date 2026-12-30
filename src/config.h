@@ -26,5 +26,6 @@ typedef struct {
 
 void settings_defaults(Settings *settings);
 int load_settings(const char *path, Settings *settings);
+int save_settings(const char *path, const Settings *settings);
 
 #endif

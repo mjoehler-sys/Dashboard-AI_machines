@@ -1,6 +1,7 @@
 #include "http.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include "websocket.h"
 
 #define REQUEST_BUFFER_SIZE 16384
+#define MAX_BODY_SIZE 65536
 
 typedef struct {
     int fd;
@@ -43,9 +45,11 @@ static const char *content_type_for(const char *path) {
 static int send_response(int fd, int status, const char *content_type,
                          const char *body, size_t body_length) {
     const char *status_text = "OK";
+    if (status == 201) status_text = "Created";
     if (status == 400) status_text = "Bad Request";
     if (status == 401) status_text = "Unauthorized";
     if (status == 404) status_text = "Not Found";
+    if (status == 409) status_text = "Conflict";
     if (status == 500) status_text = "Internal Server Error";
     char header[512];
     int header_length = snprintf(header, sizeof(header),
@@ -188,45 +192,169 @@ static void serve_static(int fd, const char *path) {
     free(body);
 }
 
-static void handle_api(int fd, const Settings *settings, Poller *poller,
-                       const char *path, const char *request) {
+static int authorized(const Settings *settings, const char *request) {
     char authorization[256];
     if (find_header(request, "Authorization", authorization, sizeof(authorization)) != 0 ||
-        strncmp(authorization, "Bearer ", 7) != 0 ||
-        !token_matches(authorization + 7, settings->token)) {
+        strncmp(authorization, "Bearer ", 7) != 0) {
+        return 0;
+    }
+    return token_matches(authorization + 7, settings->token);
+}
+
+static int valid_host_id(const char *id) {
+    size_t length = strlen(id);
+    if (length == 0 || length >= 64) {
+        return 0;
+    }
+    for (const char *p = id; *p != '\0'; p++) {
+        if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_' && *p != '.') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void copy_json_string(char *destination, size_t size, cJSON *item) {
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        snprintf(destination, size, "%s", item->valuestring);
+    }
+}
+
+static void handle_add_host(int fd, Poller *poller, const char *body) {
+    cJSON *json = cJSON_Parse(body != NULL ? body : "");
+    if (json == NULL) {
+        send_detail(fd, 400, "Ungültiges JSON");
+        return;
+    }
+    cJSON *id = cJSON_GetObjectItem(json, "id");
+    cJSON *address = cJSON_GetObjectItem(json, "address");
+    cJSON *user = cJSON_GetObjectItem(json, "user");
+    if (!cJSON_IsString(id) || id->valuestring == NULL ||
+        !cJSON_IsString(address) || address->valuestring == NULL ||
+        !cJSON_IsString(user) || user->valuestring == NULL ||
+        address->valuestring[0] == '\0' || user->valuestring[0] == '\0') {
+        cJSON_Delete(json);
+        send_detail(fd, 400, "id, address und user sind Pflichtfelder");
+        return;
+    }
+    if (!valid_host_id(id->valuestring)) {
+        cJSON_Delete(json);
+        send_detail(fd, 400,
+                    "Ungültige ID: nur Buchstaben, Ziffern, -, _ und . (max. 63 Zeichen)");
+        return;
+    }
+    HostConfig config;
+    memset(&config, 0, sizeof(config));
+    config.port = 22;
+    snprintf(config.id, sizeof(config.id), "%s", id->valuestring);
+    snprintf(config.name, sizeof(config.name), "%s", id->valuestring);
+    snprintf(config.address, sizeof(config.address), "%s", address->valuestring);
+    snprintf(config.user, sizeof(config.user), "%s", user->valuestring);
+    copy_json_string(config.name, sizeof(config.name), cJSON_GetObjectItem(json, "name"));
+    if (config.name[0] == '\0') {
+        snprintf(config.name, sizeof(config.name), "%s", config.id);
+    }
+    copy_json_string(config.key_file, sizeof(config.key_file),
+                     cJSON_GetObjectItem(json, "key_file"));
+    copy_json_string(config.password, sizeof(config.password),
+                     cJSON_GetObjectItem(json, "password"));
+    cJSON *port = cJSON_GetObjectItem(json, "port");
+    if (cJSON_IsNumber(port)) {
+        if (port->valueint < 1 || port->valueint > 65535) {
+            cJSON_Delete(json);
+            send_detail(fd, 400, "Ungültiger Port");
+            return;
+        }
+        config.port = port->valueint;
+    }
+    cJSON_Delete(json);
+    char error[256] = {0};
+    int result = poller_add_host(poller, &config, error, sizeof(error));
+    if (result == 1) {
+        send_detail(fd, 409, error);
+        return;
+    }
+    if (result != 0) {
+        send_detail(fd, 400, error);
+        return;
+    }
+    if (poller_save_config(poller) != 0) {
+        send_detail(fd, 500,
+                    "Rechner hinzugefügt, aber die Konfigurationsdatei konnte nicht gespeichert werden");
+        return;
+    }
+    send_json(fd, 201, poller_host_json(poller, config.id));
+}
+
+static void handle_remove_host(int fd, Poller *poller, const char *host_id) {
+    char error[256] = {0};
+    if (poller_remove_host(poller, host_id, error, sizeof(error)) != 0) {
+        send_detail(fd, 404, error);
+        return;
+    }
+    if (poller_save_config(poller) != 0) {
+        send_detail(fd, 500,
+                    "Rechner entfernt, aber die Konfigurationsdatei konnte nicht gespeichert werden");
+        return;
+    }
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddBoolToObject(response, "ok", 1);
+    send_json(fd, 200, response);
+}
+
+static void handle_api(int fd, const Settings *settings, Poller *poller,
+                       const char *method, const char *path,
+                       const char *request, const char *body) {
+    if (!authorized(settings, request)) {
         send_detail(fd, 401, "Ungültiges oder fehlendes Token");
         return;
     }
-    if (strcmp(path, "/api/hosts") == 0) {
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/api/hosts") == 0) {
         send_json(fd, 200, poller_hosts_json(poller));
         return;
     }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/api/hosts") == 0) {
+        handle_add_host(fd, poller, body);
+        return;
+    }
     if (strncmp(path, "/api/hosts/", 11) == 0) {
-        cJSON *host = poller_host_json(poller, path + 11);
-        if (host == NULL) {
-            send_detail(fd, 404, "Host nicht gefunden");
+        const char *host_id = path + 11;
+        if (strcmp(method, "GET") == 0) {
+            cJSON *host = poller_host_json(poller, host_id);
+            if (host == NULL) {
+                send_detail(fd, 404, "Host nicht gefunden");
+                return;
+            }
+            send_json(fd, 200, host);
             return;
         }
-        send_json(fd, 200, host);
-        return;
+        if (strcmp(method, "DELETE") == 0) {
+            handle_remove_host(fd, poller, host_id);
+            return;
+        }
     }
     send_detail(fd, 404, "Nicht gefunden");
 }
 
-static const HostConfig *find_host(const Settings *settings, const char *host_id) {
-    for (int i = 0; i < settings->host_count; i++) {
-        if (strcmp(settings->hosts[i].id, host_id) == 0) {
-            return &settings->hosts[i];
+static int find_host(Poller *poller, const char *host_id, HostConfig *out) {
+    int found = -1;
+    pthread_mutex_lock(&poller->hosts_lock);
+    for (int i = 0; i < poller->settings->host_count; i++) {
+        if (strcmp(poller->settings->hosts[i].id, host_id) == 0) {
+            *out = poller->settings->hosts[i];
+            found = 0;
+            break;
         }
     }
-    return NULL;
+    pthread_mutex_unlock(&poller->hosts_lock);
+    return found;
 }
 
-static void handle_terminal_websocket(int fd, const Settings *settings,
+static void handle_terminal_websocket(int fd, const Settings *settings, Poller *poller,
                                       const char *host_id, const char *query,
                                       const char *request) {
-    const HostConfig *config = find_host(settings, host_id);
-    if (config == NULL) {
+    HostConfig config;
+    if (find_host(poller, host_id, &config) != 0) {
         send_detail(fd, 404, "Host nicht gefunden");
         return;
     }
@@ -244,12 +372,43 @@ static void handle_terminal_websocket(int fd, const Settings *settings,
     if (ws_accept(fd, key) != 0) {
         return;
     }
-    terminal_handle(fd, config, settings);
+    terminal_handle(fd, &config, settings);
+}
+
+static char *read_body(int fd, const char *buffer, size_t used, size_t header_end) {
+    char content_length_header[64];
+    long content_length = 0;
+    if (find_header(buffer, "Content-Length", content_length_header,
+                    sizeof(content_length_header)) == 0) {
+        content_length = atol(content_length_header);
+    }
+    if (content_length < 0 || content_length > MAX_BODY_SIZE) {
+        return NULL;
+    }
+    char *body = malloc((size_t)content_length + 1);
+    if (body == NULL) {
+        return NULL;
+    }
+    size_t available = used - header_end;
+    size_t to_copy = available < (size_t)content_length ? available : (size_t)content_length;
+    memcpy(body, buffer + header_end, to_copy);
+    size_t have = to_copy;
+    while (have < (size_t)content_length) {
+        ssize_t received = read(fd, body + have, (size_t)content_length - have);
+        if (received <= 0) {
+            free(body);
+            return NULL;
+        }
+        have += (size_t)received;
+    }
+    body[content_length] = '\0';
+    return body;
 }
 
 static void handle_connection(int fd, const Settings *settings, Poller *poller) {
     char buffer[REQUEST_BUFFER_SIZE];
     size_t used = 0;
+    size_t header_end = 0;
     while (used + 1 < sizeof(buffer)) {
         ssize_t received = read(fd, buffer + used, sizeof(buffer) - 1 - used);
         if (received <= 0) {
@@ -257,33 +416,52 @@ static void handle_connection(int fd, const Settings *settings, Poller *poller) 
         }
         used += (size_t)received;
         buffer[used] = '\0';
-        if (strstr(buffer, "\r\n\r\n") != NULL) {
+        char *end = strstr(buffer, "\r\n\r\n");
+        if (end != NULL) {
+            header_end = (size_t)(end - buffer) + 4;
             break;
         }
     }
-    buffer[used] = '\0';
+    if (header_end == 0) {
+        send_detail(fd, 400, "Ungültige Anfrage");
+        return;
+    }
     char method[8] = {0};
     char path[1024] = {0};
     char version[16] = {0};
-    if (sscanf(buffer, "%7s %1023s %15s", method, path, version) != 3 ||
-        strcmp(method, "GET") != 0) {
+    if (sscanf(buffer, "%7s %1023s %15s", method, path, version) != 3) {
         send_detail(fd, 400, "Ungültige Anfrage");
         return;
+    }
+    char *body = NULL;
+    if (strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0) {
+        body = read_body(fd, buffer, used, header_end);
+        if (body == NULL) {
+            send_detail(fd, 400, "Anfragetext fehlt oder ist zu groß");
+            return;
+        }
     }
     char *query = strchr(path, '?');
     if (query != NULL) {
         *query = '\0';
         query++;
     }
-    if (strncmp(path, "/ws/terminal/", 13) == 0) {
-        handle_terminal_websocket(fd, settings, path + 13, query, buffer);
+    if (strcmp(method, "GET") == 0 && strncmp(path, "/ws/terminal/", 13) == 0) {
+        handle_terminal_websocket(fd, settings, poller, path + 13, query, buffer);
+        free(body);
         return;
     }
     if (strncmp(path, "/api/", 5) == 0) {
-        handle_api(fd, settings, poller, path, buffer);
+        handle_api(fd, settings, poller, method, path, buffer, body);
+        free(body);
         return;
     }
-    serve_static(fd, path);
+    if (strcmp(method, "GET") == 0) {
+        serve_static(fd, path);
+    } else {
+        send_detail(fd, 400, "Ungültige Anfrage");
+    }
+    free(body);
 }
 
 static void *connection_thread(void *argument) {

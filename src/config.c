@@ -16,6 +16,48 @@ void settings_defaults(Settings *settings) {
              home != NULL ? home : ".");
 }
 
+int save_settings(const char *path, const Settings *settings) {
+    char temporary_path[512];
+    snprintf(temporary_path, sizeof(temporary_path), "%s.tmp", path);
+    FILE *file = fopen(temporary_path, "w");
+    if (file == NULL) {
+        return -1;
+    }
+    fprintf(file, "poll_interval = %d\n", settings->poll_interval);
+    fprintf(file, "ssh_timeout = %d\n", settings->ssh_timeout);
+    fprintf(file, "history_size = %d\n", settings->history_size);
+    if (settings->known_hosts[0] != '\0') {
+        fprintf(file, "known_hosts = %s\n", settings->known_hosts);
+    }
+    for (int i = 0; i < settings->host_count; i++) {
+        const HostConfig *host = &settings->hosts[i];
+        fprintf(file, "\n[host %s]\n", host->id);
+        fprintf(file, "name = %s\n", host->name);
+        fprintf(file, "address = %s\n", host->address);
+        fprintf(file, "port = %d\n", host->port);
+        fprintf(file, "user = %s\n", host->user);
+        if (host->key_file[0] != '\0') {
+            fprintf(file, "key_file = %s\n", host->key_file);
+        }
+        if (host->password[0] != '\0') {
+            fprintf(file, "password = %s\n", host->password);
+        }
+    }
+    int failed = ferror(file);
+    if (fclose(file) != 0) {
+        failed = 1;
+    }
+    if (failed) {
+        remove(temporary_path);
+        return -1;
+    }
+    if (rename(temporary_path, path) != 0) {
+        remove(temporary_path);
+        return -1;
+    }
+    return 0;
+}
+
 static void copy_value(char *destination, size_t size, const char *value) {
     size_t length = strlen(value);
     if (length >= size) {

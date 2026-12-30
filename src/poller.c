@@ -24,28 +24,53 @@ static int load_script(Poller *poller) {
     return read_bytes > 0 ? 0 : -1;
 }
 
-int poller_init(Poller *poller, const Settings *settings) {
+static void state_init(HostState *state, Poller *poller, const HostConfig *config) {
+    memset(state, 0, sizeof(*state));
+    state->config = *config;
+    state->owner = poller;
+    pthread_mutex_init(&state->lock, NULL);
+    snprintf(state->status, sizeof(state->status), "unknown");
+    state->ping_ms = UNKNOWN_VALUE;
+    state->history_size = poller->settings->history_size;
+    state->cpu_history = calloc((size_t)state->history_size, sizeof(double));
+    state->mem_history = calloc((size_t)state->history_size, sizeof(double));
+    atomic_init(&state->stop, 0);
+    metrics_init(&state->metrics);
+    state->initialized = 1;
+    state->used = 1;
+}
+
+static void state_destroy(HostState *state) {
+    atomic_store(&state->stop, 1);
+    if (state->thread_started) {
+        pthread_join(state->thread, NULL);
+        state->thread_started = 0;
+    }
+    free(state->cpu_history);
+    free(state->mem_history);
+    state->cpu_history = NULL;
+    state->mem_history = NULL;
+    pthread_mutex_destroy(&state->lock);
+    state->initialized = 0;
+    state->used = 0;
+}
+
+int poller_init(Poller *poller, Settings *settings, const char *config_path) {
     memset(poller, 0, sizeof(*poller));
     poller->settings = settings;
     atomic_init(&poller->stop, 0);
+    pthread_mutex_init(&poller->hosts_lock, NULL);
+    snprintf(poller->config_path, sizeof(poller->config_path), "%s", config_path);
     if (load_script(poller) != 0) {
         return -1;
     }
-    poller->state_count = settings->host_count;
-    for (int i = 0; i < poller->state_count; i++) {
-        HostState *state = &poller->states[i];
-        state->config = settings->hosts[i];
-        state->owner = poller;
-        pthread_mutex_init(&state->lock, NULL);
-        snprintf(state->status, sizeof(state->status), "unknown");
-        state->history_size = settings->history_size;
-        state->cpu_history = calloc((size_t)state->history_size, sizeof(double));
-        state->mem_history = calloc((size_t)state->history_size, sizeof(double));
-        if (state->cpu_history == NULL || state->mem_history == NULL) {
+    for (int i = 0; i < settings->host_count; i++) {
+        state_init(&poller->states[i], poller, &settings->hosts[i]);
+        if (poller->states[i].cpu_history == NULL || poller->states[i].mem_history == NULL) {
             return -1;
         }
-        metrics_init(&state->metrics);
     }
+    poller->state_count = settings->host_count;
     return 0;
 }
 
@@ -53,6 +78,12 @@ static void set_offline(HostState *state, const char *error) {
     pthread_mutex_lock(&state->lock);
     snprintf(state->status, sizeof(state->status), "offline");
     snprintf(state->error, sizeof(state->error), "%s", error);
+    pthread_mutex_unlock(&state->lock);
+}
+
+static void set_ping(HostState *state, double ping_ms) {
+    pthread_mutex_lock(&state->lock);
+    state->ping_ms = ping_ms;
     pthread_mutex_unlock(&state->lock);
 }
 
@@ -66,20 +97,29 @@ static void history_push(HostState *state, double cpu, double mem) {
 }
 
 static void poll_once(Poller *poller, HostState *state) {
-    char output[16384];
     char error[256] = {0};
+    double ping_ms = UNKNOWN_VALUE;
+    if (ssh_ping(&state->config, poller->settings, &ping_ms, error, sizeof(error)) != 0) {
+        set_ping(state, UNKNOWN_VALUE);
+        set_offline(state, error);
+        return;
+    }
+    char output[16384];
     if (ssh_run_metrics(&state->config, poller->settings, poller->script,
                         output, sizeof(output), error, sizeof(error)) != 0) {
+        set_ping(state, ping_ms);
         set_offline(state, error);
         return;
     }
     HostMetrics metrics;
     if (parse_metrics(output, &metrics) != 0) {
+        set_ping(state, ping_ms);
         set_offline(state, "Metriken des Rechners waren unverständlich");
         return;
     }
     double now = monotonic_seconds();
     pthread_mutex_lock(&state->lock);
+    state->ping_ms = ping_ms;
     metrics.cpu_percent = cpu_percent(&state->previous_cpu, &metrics.cpu);
     metrics.mem_percent = mem_percent(metrics.mem_total_kb, metrics.mem_available_kb);
     double interval = state->previous_net_time > 0.0
@@ -104,10 +144,10 @@ static void poll_once(Poller *poller, HostState *state) {
 static void *poll_loop(void *argument) {
     HostState *state = argument;
     Poller *poller = state->owner;
-    while (!atomic_load(&poller->stop)) {
+    while (!atomic_load(&poller->stop) && !atomic_load(&state->stop)) {
         poll_once(poller, state);
         for (int i = 0; i < poller->settings->poll_interval * 10; i++) {
-            if (atomic_load(&poller->stop)) {
+            if (atomic_load(&poller->stop) || atomic_load(&state->stop)) {
                 return NULL;
             }
             usleep(100000);
@@ -118,12 +158,17 @@ static void *poll_loop(void *argument) {
 
 int poller_start(Poller *poller) {
     atomic_store(&poller->stop, 0);
+    pthread_mutex_lock(&poller->hosts_lock);
     for (int i = 0; i < poller->state_count; i++) {
         HostState *state = &poller->states[i];
-        if (pthread_create(&state->thread, NULL, poll_loop, state) == 0) {
-            state->thread_started = 1;
+        if (state->used && !state->thread_started) {
+            atomic_store(&state->stop, 0);
+            if (pthread_create(&state->thread, NULL, poll_loop, state) == 0) {
+                state->thread_started = 1;
+            }
         }
     }
+    pthread_mutex_unlock(&poller->hosts_lock);
     return 0;
 }
 
@@ -131,16 +176,106 @@ void poller_stop(Poller *poller) {
     atomic_store(&poller->stop, 1);
     for (int i = 0; i < poller->state_count; i++) {
         HostState *state = &poller->states[i];
-        if (state->thread_started) {
-            pthread_join(state->thread, NULL);
-            state->thread_started = 0;
+        if (state->initialized) {
+            state_destroy(state);
         }
-        free(state->cpu_history);
-        free(state->mem_history);
-        state->cpu_history = NULL;
-        state->mem_history = NULL;
-        pthread_mutex_destroy(&state->lock);
     }
+    pthread_mutex_destroy(&poller->hosts_lock);
+}
+
+int poller_add_host(Poller *poller, const HostConfig *config,
+                    char *error, size_t error_size) {
+    pthread_mutex_lock(&poller->hosts_lock);
+    for (int i = 0; i < poller->settings->host_count; i++) {
+        if (strcmp(poller->settings->hosts[i].id, config->id) == 0) {
+            snprintf(error, error_size, "Die ID '%s' ist bereits vergeben", config->id);
+            pthread_mutex_unlock(&poller->hosts_lock);
+            return 1;
+        }
+    }
+    if (poller->settings->host_count >= MAX_HOSTS) {
+        snprintf(error, error_size, "Maximale Anzahl von %d Rechnern erreicht", MAX_HOSTS);
+        pthread_mutex_unlock(&poller->hosts_lock);
+        return 2;
+    }
+    int slot = -1;
+    for (int i = 0; i < poller->state_count; i++) {
+        if (!poller->states[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (poller->state_count >= MAX_HOSTS) {
+            snprintf(error, error_size, "Maximale Anzahl von %d Rechnern erreicht", MAX_HOSTS);
+            pthread_mutex_unlock(&poller->hosts_lock);
+            return 2;
+        }
+        slot = poller->state_count++;
+    }
+    HostState *state = &poller->states[slot];
+    if (state->initialized) {
+        snprintf(error, error_size, "Interner Fehler beim Anlegen des Rechners");
+        pthread_mutex_unlock(&poller->hosts_lock);
+        return -1;
+    }
+    state_init(state, poller, config);
+    if (state->cpu_history == NULL || state->mem_history == NULL) {
+        state_destroy(state);
+        snprintf(error, error_size, "Speicher konnte nicht reserviert werden");
+        pthread_mutex_unlock(&poller->hosts_lock);
+        return -1;
+    }
+    poller->settings->hosts[poller->settings->host_count++] = *config;
+    if (pthread_create(&state->thread, NULL, poll_loop, state) == 0) {
+        state->thread_started = 1;
+        pthread_mutex_unlock(&poller->hosts_lock);
+        return 0;
+    }
+    poller->settings->host_count--;
+    state_destroy(state);
+    snprintf(error, error_size, "Überwachungs-Thread konnte nicht gestartet werden");
+    pthread_mutex_unlock(&poller->hosts_lock);
+    return -1;
+}
+
+int poller_remove_host(Poller *poller, const char *host_id,
+                       char *error, size_t error_size) {
+    pthread_mutex_lock(&poller->hosts_lock);
+    int slot = -1;
+    for (int i = 0; i < poller->state_count; i++) {
+        if (poller->states[i].used &&
+            strcmp(poller->states[i].config.id, host_id) == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        snprintf(error, error_size, "Host '%s' nicht gefunden", host_id);
+        pthread_mutex_unlock(&poller->hosts_lock);
+        return 1;
+    }
+    HostState *state = &poller->states[slot];
+    state->used = 0;
+    atomic_store(&state->stop, 1);
+    for (int i = 0; i < poller->settings->host_count; i++) {
+        if (strcmp(poller->settings->hosts[i].id, host_id) == 0) {
+            memmove(&poller->settings->hosts[i], &poller->settings->hosts[i + 1],
+                    (size_t)(poller->settings->host_count - i - 1) * sizeof(HostConfig));
+            poller->settings->host_count--;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&poller->hosts_lock);
+    state_destroy(state);
+    return 0;
+}
+
+int poller_save_config(Poller *poller) {
+    pthread_mutex_lock(&poller->hosts_lock);
+    int result = save_settings(poller->config_path, poller->settings);
+    pthread_mutex_unlock(&poller->hosts_lock);
+    return result;
 }
 
 static cJSON *number_or_null(double value) {
@@ -158,6 +293,7 @@ static cJSON *host_to_json(HostState *state) {
     cJSON_AddStringToObject(host, "host", state->config.address);
     cJSON_AddNumberToObject(host, "port", state->config.port);
     cJSON_AddStringToObject(host, "status", state->status);
+    cJSON_AddItemToObject(host, "ping_ms", number_or_null(state->ping_ms));
     if (state->error[0] != '\0') {
         cJSON_AddStringToObject(host, "error", state->error);
     } else {
@@ -211,18 +347,27 @@ static cJSON *host_to_json(HostState *state) {
 cJSON *poller_hosts_json(Poller *poller) {
     cJSON *root = cJSON_CreateObject();
     cJSON *hosts = cJSON_CreateArray();
+    pthread_mutex_lock(&poller->hosts_lock);
     for (int i = 0; i < poller->state_count; i++) {
-        cJSON_AddItemToArray(hosts, host_to_json(&poller->states[i]));
+        if (poller->states[i].used) {
+            cJSON_AddItemToArray(hosts, host_to_json(&poller->states[i]));
+        }
     }
+    pthread_mutex_unlock(&poller->hosts_lock);
     cJSON_AddItemToObject(root, "hosts", hosts);
     return root;
 }
 
 cJSON *poller_host_json(Poller *poller, const char *host_id) {
+    cJSON *result = NULL;
+    pthread_mutex_lock(&poller->hosts_lock);
     for (int i = 0; i < poller->state_count; i++) {
-        if (strcmp(poller->states[i].config.id, host_id) == 0) {
-            return host_to_json(&poller->states[i]);
+        if (poller->states[i].used &&
+            strcmp(poller->states[i].config.id, host_id) == 0) {
+            result = host_to_json(&poller->states[i]);
+            break;
         }
     }
-    return NULL;
+    pthread_mutex_unlock(&poller->hosts_lock);
+    return result;
 }

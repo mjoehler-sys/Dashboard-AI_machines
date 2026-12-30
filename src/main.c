@@ -39,7 +39,7 @@ int main(void) {
         snprintf(settings.known_hosts, sizeof(settings.known_hosts), "%s", known_hosts);
     }
     Poller poller;
-    if (poller_init(&poller, &settings) != 0) {
+    if (poller_init(&poller, &settings, config_path) != 0) {
         fprintf(stderr, "Poller konnte nicht gestartet werden\n");
         return 1;
     }

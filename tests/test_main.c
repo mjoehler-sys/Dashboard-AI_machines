@@ -169,6 +169,35 @@ static void test_util(void) {
     CHECK(strcmp(token_a, token_b) != 0);
 }
 
+static void test_config_save(void) {
+    Settings settings;
+    settings_defaults(&settings);
+    settings.poll_interval = 7;
+    settings.host_count = 1;
+    HostConfig *host = &settings.hosts[0];
+    memset(host, 0, sizeof(*host));
+    snprintf(host->id, sizeof(host->id), "server1");
+    snprintf(host->name, sizeof(host->name), "Mein Server");
+    snprintf(host->address, sizeof(host->address), "10.0.0.5");
+    host->port = 2222;
+    snprintf(host->user, sizeof(host->user), "admin");
+    snprintf(host->key_file, sizeof(host->key_file), "~/.ssh/id_ed25519");
+    const char *path = "/tmp/dashboard_save_test.conf";
+    CHECK(save_settings(path, &settings) == 0);
+    Settings loaded;
+    settings_defaults(&loaded);
+    CHECK(load_settings(path, &loaded) == 0);
+    CHECK(loaded.poll_interval == 7);
+    CHECK(loaded.host_count == 1);
+    CHECK(strcmp(loaded.hosts[0].id, "server1") == 0);
+    CHECK(strcmp(loaded.hosts[0].name, "Mein Server") == 0);
+    CHECK(strcmp(loaded.hosts[0].address, "10.0.0.5") == 0);
+    CHECK(loaded.hosts[0].port == 2222);
+    CHECK(strcmp(loaded.hosts[0].user, "admin") == 0);
+    CHECK(strcmp(loaded.hosts[0].key_file, "~/.ssh/id_ed25519") == 0);
+    remove(path);
+}
+
 int main(void) {
     test_parse_metrics();
     test_parse_invalid();
@@ -176,6 +205,7 @@ int main(void) {
     test_mem_percent();
     test_net_rates();
     test_config();
+    test_config_save();
     test_util();
     printf("%d Checks, %d Fehler\n", checks, failures);
     return failures == 0 ? 0 : 1;

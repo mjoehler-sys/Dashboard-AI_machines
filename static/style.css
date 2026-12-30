@@ -52,6 +52,28 @@ button {
 
 button.primary { margin-top: 1rem; }
 
+button.danger {
+  background: var(--bad);
+  color: #fff;
+  margin-top: 1rem;
+  margin-left: 0.5rem;
+}
+
+.overview-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 1rem;
+}
+
+form label {
+  display: block;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+form label input { margin-bottom: 0; }
+
 .link-button {
   background: none;
   color: var(--accent);
