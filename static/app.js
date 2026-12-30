@@ -63,6 +63,14 @@ function formatUptime(seconds) {
   return minutes + " Min.";
 }
 
+function cpuLabel(m) {
+  return m.cpu_model ? m.cpu_model : "CPU";
+}
+
+function memLabel(m) {
+  return m.mem_total_kb != null ? formatKilobytes(m.mem_total_kb) + " RAM" : "Arbeitsspeicher";
+}
+
 function meterClass(value) {
   if (value === null || value === undefined) return "";
   if (value >= 90) return "bad";
@@ -73,7 +81,7 @@ function meterClass(value) {
 function meterHtml(label, value) {
   const percent = value === null || value === undefined ? 0 : Math.min(100, value);
   return (
-    '<div class="meter"><div class="meter-label"><span>' + label + "</span><span>" +
+    '<div class="meter"><div class="meter-label"><span>' + escapeHtml(label) + "</span><span>" +
     formatPercent(value) + '</span></div><div class="meter-bar"><div class="meter-fill ' +
     meterClass(value) + '" style="width:' + percent + '%"></div></div></div>'
   );
@@ -121,8 +129,8 @@ function renderOverview() {
       '<p class="muted">' + escapeHtml(host.host) + ":" + host.port +
       " · Ping: " + formatPing(host.ping_ms) + "</p>" +
       (host.error ? '<p class="error">' + escapeHtml(host.error) + "</p>" : "") +
-      meterHtml("CPU", m.cpu_percent) +
-      meterHtml("Arbeitsspeicher", m.mem_percent) +
+      meterHtml(cpuLabel(m), m.cpu_percent) +
+      meterHtml(memLabel(m), m.mem_percent) +
       meterHtml("Festplatte", m.disk_use_percent) +
       '<canvas class="sparkline"></canvas>';
     card.addEventListener("click", () => openDetail(host.id));
@@ -148,7 +156,7 @@ async function refreshHosts() {
 }
 
 function detailItem(label, value) {
-  return '<div class="detail-item"><div class="label">' + label +
+  return '<div class="detail-item"><div class="label">' + escapeHtml(label) +
     '</div><div class="value">' + escapeHtml(value) + "</div></div>";
 }
 
@@ -167,16 +175,15 @@ function renderDetail() {
   html += '<div class="detail-grid">' +
     detailItem("Status", host.status) +
     detailItem("Ping", formatPing(host.ping_ms)) +
-    detailItem("CPU", formatPercent(m.cpu_percent)) +
-    detailItem("Arbeitsspeicher", formatPercent(m.mem_percent) +
-      (m.mem_total_kb != null ? " von " + formatKilobytes(m.mem_total_kb) : "")) +
+    detailItem(cpuLabel(m), formatPercent(m.cpu_percent)) +
+    detailItem(memLabel(m), formatPercent(m.mem_percent)) +
     detailItem("Festplatte", formatPercent(m.disk_use_percent) +
       (m.disk_total_kb != null ? " von " + formatKilobytes(m.disk_total_kb) : "")) +
     detailItem("Load (1/5/15 Min.)",
       (m.load1 ?? "–") + " / " + (m.load5 ?? "–") + " / " + (m.load15 ?? "–")) +
     detailItem("Laufzeit", formatUptime(m.uptime_seconds)) +
     "</div>";
-  html += meterHtml("CPU", m.cpu_percent) + meterHtml("Arbeitsspeicher", m.mem_percent);
+  html += meterHtml(cpuLabel(m), m.cpu_percent) + meterHtml(memLabel(m), m.mem_percent);
   html += '<canvas class="sparkline" id="detail-sparkline"></canvas>';
   if (m.net && m.net.length > 0) {
     html += "<h3>Netzwerk</h3><table><tr><th>Schnittstelle</th><th>Empfangen</th><th>Gesendet</th></tr>";

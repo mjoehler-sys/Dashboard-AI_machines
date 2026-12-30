@@ -75,6 +75,9 @@ int parse_metrics(const char *text, HostMetrics *metrics) {
             } else if (strcmp(key, "os") == 0) {
                 snprintf(metrics->os, sizeof(metrics->os), "%s", value);
                 recognized = 1;
+            } else if (strcmp(key, "cpu_model") == 0) {
+                snprintf(metrics->cpu_model, sizeof(metrics->cpu_model), "%s", value);
+                recognized = 1;
             } else if (strcmp(key, "uptime_seconds") == 0) {
                 metrics->uptime_seconds = parse_double(value);
                 recognized = 1;

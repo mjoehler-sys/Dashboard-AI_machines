@@ -22,6 +22,7 @@ typedef struct {
 typedef struct {
     char hostname[64];
     char os[128];
+    char cpu_model[128];
     double uptime_seconds;
     double load1;
     double load5;

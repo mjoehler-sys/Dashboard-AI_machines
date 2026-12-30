@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import base64
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -13,6 +14,8 @@ import urllib.request
 
 import paramiko
 import websockets
+
+logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BINARY = os.environ.get("DASHBOARD_BINARY", os.path.join(ROOT, "homelab-dashboard"))
@@ -292,6 +295,7 @@ def main():
         check(host["id"] == "testbox" and host["name"] == "Test Rechner",
               "Host-Stammdaten korrekt")
         check(len(metrics.get("hostname", "")) > 0, "Hostname ueber SSH empfangen")
+        check(len(metrics.get("cpu_model", "")) > 0, "CPU-Modellname ueber SSH empfangen")
         check(metrics.get("mem_total_kb", 0) > 0, "Arbeitsspeicher erkannt")
         check(metrics.get("cpu_percent") is not None, "CPU-Auslastung berechnet")
         check(len(metrics.get("net", [])) > 0, "Netzwerk-Schnittstellen erkannt")
