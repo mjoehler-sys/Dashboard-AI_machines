@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Homelab Dashboard</title>
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Homelab Dashboard</h1>
+    <nav id="main-nav" hidden>
+      <button id="nav-overview" class="link-button">Übersicht</button>
+      <button id="logout-button" class="link-button">Abmelden</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="login-view" class="panel narrow">
+      <h2>Anmelden</h2>
+      <p>Gib das Dashboard-Token ein (Umgebungsvariable <code>DASHBOARD_TOKEN</code> oder Ausgabe beim Start).</p>
+      <form id="login-form">
+        <input type="password" id="token-input" placeholder="Token" autocomplete="current-password" required>
+        <button type="submit">Anmelden</button>
+      </form>
+      <p id="login-error" class="error" hidden>Anmeldung fehlgeschlagen.</p>
+    </section>
+
+    <section id="overview-view" hidden>
+      <div class="overview-toolbar">
+        <button id="add-host-button">＋ Rechner hinzufügen</button>
+      </div>
+      <div id="hosts-grid"></div>
+      <p id="no-hosts" class="panel" hidden>
+        Noch keine Rechner konfiguriert. Klicke auf „＋ Rechner hinzufügen“ oder lege eine
+        <code>hosts.conf</code> nach dem Vorbild von <code>hosts.example.conf</code> an.
+      </p>
+    </section>
+
+    <section id="add-host-view" hidden>
+      <button id="add-host-back" class="link-button">&larr; Zurück zur Übersicht</button>
+      <div class="panel narrow">
+        <h2>Rechner hinzufügen</h2>
+        <p class="muted">
+          Der Rechner muss per SSH erreichbar sein. Bestätige den Host-Schlüssel vorher einmalig
+          mit <code>ssh benutzer@adresse</code>, damit er in <code>known_hosts</code> steht.
+          Nach dem Hinzufügen dauert es ein paar Sekunden, bis die ersten Werte erscheinen.
+        </p>
+        <form id="add-host-form">
+          <label>ID (eindeutig, z. B. wohnzimmer-pc)
+            <input id="host-id" required pattern="[A-Za-z0-9._-]+" maxlength="63">
+          </label>
+          <label>Anzeigename (optional)
+            <input id="host-name" maxlength="63">
+          </label>
+          <label>Adresse (IP oder Hostname)
+            <input id="host-address" required maxlength="255">
+          </label>
+          <label>Port
+            <input id="host-port" type="number" value="22" min="1" max="65535" required>
+          </label>
+          <label>SSH-Benutzer
+            <input id="host-user" required maxlength="63">
+          </label>
+          <label>Schlüsseldatei
+            <input id="host-key-file" value="~/.ssh/id_ed25519" maxlength="511">
+          </label>
+          <label>Passwort (optional, statt Schlüsseldatei)
+            <input id="host-password" type="password" maxlength="255" autocomplete="new-password">
+          </label>
+          <button type="submit">Hinzufügen</button>
+        </form>
+        <p id="add-host-error" class="error" hidden></p>
+      </div>
+    </section>
+
+    <section id="detail-view" hidden>
+      <button id="detail-back" class="link-button">&larr; Zurück zur Übersicht</button>
+      <div class="panel">
+        <h2 id="detail-name"></h2>
+        <p id="detail-subtitle" class="muted"></p>
+        <div id="detail-body"></div>
+        <button id="open-terminal" class="primary">Terminal öffnen</button>
+        <button id="delete-host" class="danger">Rechner entfernen</button>
+      </div>
+    </section>
+
+    <section id="terminal-view" hidden>
+      <div class="terminal-toolbar">
+        <button id="terminal-back" class="link-button">&larr; Zurück</button>
+        <span id="terminal-title"></span>
+        <span id="terminal-status" class="muted"></span>
+      </div>
+      <div id="terminal"></div>
+    </section>
+  </main>
+
+  <script src="/static/vendor/xterm/xterm.js"></script>
+  <script src="/static/vendor/xterm/xterm-addon-fit.js"></script>
+  <script src="/static/terminal.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
