@@ -22,6 +22,7 @@ static int failures = 0;
 static const char *SAMPLE =
     "hostname:testhost\n"
     "os:Linux 6.1.0\n"
+    "cpu_model:Test CPU 3000\n"
     "uptime_seconds:12345.5\n"
     "load1:0.5\n"
     "load5:0.4\n"
@@ -40,6 +41,7 @@ static void test_parse_metrics(void) {
     CHECK(parse_metrics(SAMPLE, &metrics) == 0);
     CHECK(strcmp(metrics.hostname, "testhost") == 0);
     CHECK(strcmp(metrics.os, "Linux 6.1.0") == 0);
+    CHECK(strcmp(metrics.cpu_model, "Test CPU 3000") == 0);
     CHECK(fabs(metrics.uptime_seconds - 12345.5) < 0.01);
     CHECK(fabs(metrics.load1 - 0.5) < 0.001);
     CHECK(metrics.cpu.set == 1);

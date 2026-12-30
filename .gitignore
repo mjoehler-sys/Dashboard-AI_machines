@@ -1,6 +1,7 @@
 hosts.conf
 .env
 *.o
+*.d
 homelab-dashboard
 tests/test_main
 .venv/

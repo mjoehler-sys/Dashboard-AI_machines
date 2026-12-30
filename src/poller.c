@@ -304,6 +304,7 @@ static cJSON *host_to_json(HostState *state) {
         HostMetrics *m = &state->metrics;
         cJSON_AddStringToObject(metrics, "hostname", m->hostname);
         cJSON_AddStringToObject(metrics, "os", m->os);
+        cJSON_AddStringToObject(metrics, "cpu_model", m->cpu_model);
         cJSON_AddItemToObject(metrics, "uptime_seconds", number_or_null(m->uptime_seconds));
         cJSON_AddItemToObject(metrics, "load1", number_or_null(m->load1));
         cJSON_AddItemToObject(metrics, "load5", number_or_null(m->load5));

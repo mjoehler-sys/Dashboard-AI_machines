@@ -1,6 +1,9 @@
 #!/bin/sh
 printf 'hostname:%s\n' "$(hostname)"
 printf 'os:%s\n' "$(uname -sr)"
+cpu_model=$(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo)
+[ -z "$cpu_model" ] && cpu_model=$(awk -F': ' '/^(Model|Hardware)/{print $2; exit}' /proc/cpuinfo)
+[ -n "$cpu_model" ] && printf 'cpu_model:%s\n' "$cpu_model"
 set -- $(cat /proc/uptime)
 printf 'uptime_seconds:%s\n' "$1"
 set -- $(cat /proc/loadavg)

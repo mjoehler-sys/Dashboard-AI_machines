@@ -1,7 +1,7 @@
 CC ?= cc
 CPPFLAGS ?=
 CFLAGS ?= -O2 -g
-CFLAGS += -std=c11 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
+CFLAGS += -std=c11 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -MMD -MP
 LDFLAGS ?=
 LDLIBS ?= -lssh2 -lcrypto -lpthread
 
@@ -21,6 +21,8 @@ tests/test_main: tests/test_main.c src/metrics.c src/config.c src/util.c vendor/
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc -Ivendor -o $@ $^ -lpthread
 
 clean:
-	rm -f $(OBJECTS) homelab-dashboard tests/test_main
+	rm -f $(OBJECTS) $(OBJECTS:.o=.d) homelab-dashboard tests/test_main
+
+-include $(OBJECTS:.o=.d)
 
 .PHONY: test clean

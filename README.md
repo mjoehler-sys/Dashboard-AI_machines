@@ -7,6 +7,7 @@ abgefragt über **SSH** – plus ein **Web-Terminal** pro Rechner direkt im Brow
 ## Funktionen
 
 - Übersichtskarten für alle konfigurierten Rechner mit Status-Ampel, Ping-Latenz und Verlaufskurve
+- Komponenten-Namen statt generischer Beschriftungen: Prozessormodell (z. B. „Intel Core i7-9700“) und RAM-Größe (z. B. „16 GB RAM“) als Labels, die Prozent-Auslastung bleibt daneben sichtbar
 - Rechner direkt im Web-Interface hinzufügen und entfernen – sofort aktiv und in `hosts.conf` gespeichert
 - Detailansicht pro Rechner: CPU, RAM, Festplatte, Load, Laufzeit, Netzwerk-Raten
 - Web-Terminal (SSH-Shell im Browser, inkl. Fenstergrößen-Anpassung)
